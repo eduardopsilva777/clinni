@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 
 import { NextRequest } from "next/server";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_ASSISTANT_CONFIG } from "@/lib/assistant-config";
 import { messageContext, openText } from "@/server/crypto/content-cipher";
@@ -152,6 +152,8 @@ describe("exportação de dados do paciente", () => {
 });
 
 describe("processamento agendado da fila de lembretes", () => {
+  afterEach(() => vi.useRealTimers());
+
   function cronRequest(token?: string) {
     return new Request("http://localhost/api/jobs/reminders", {
       method: "POST",
@@ -165,6 +167,10 @@ describe("processamento agendado da fila de lembretes", () => {
   });
 
   it("processa os lembretes vencidos e registra na auditoria", async () => {
+    // Meio-dia em Brasília: a janela de envio termina às 23:59 (exclusive), e o
+    // teste falhava quando rodava nesse minuto. Só o relógio é simulado.
+    vi.useFakeTimers({ now: new Date().setUTCHours(15, 0, 0, 0), toFake: ["Date"] });
+
     const professional = await createTestUser(db, { role: "PROFESSIONAL" });
     const patient = await createTestPatient(db, { whatsappOptIn: true });
     const startsAt = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
@@ -175,7 +181,7 @@ describe("processamento agendado da fila de lembretes", () => {
       data: { kind: "APPOINTMENT", patientId: patient.id, appointmentId: appointment.id, scheduledFor: new Date(Date.now() - 60_000) },
     });
 
-    // O teste usa o relógio real: libera mensagens proativas o dia todo para não depender da hora.
+    // Libera mensagens proativas todos os dias para não depender do dia da semana.
     await db.assistantSettings.create({
       data: {
         id: "default",
